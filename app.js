@@ -702,5 +702,5 @@ function route() {
   catch (e) { main().innerHTML = `<div class="warn">이 브라우저에서는 저장소를 쓸 수 없습니다 (${esc(e.message)}). 사생활 보호(시크릿) 모드라면 일반 모드로 여세요.</div>`; return; }
   window.addEventListener('hashchange', route);
   route();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

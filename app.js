@@ -6,6 +6,8 @@ let period = C.today().slice(0, 7);
 let draft = null;             // 생활 입력 확인 중인 거래
 const $ = s => document.querySelector(s);
 const main = () => $('#main');
+const book = () => (L.practice && L.practice.ledger) || Core.newLedger();   // 회사 장부(연습 회사)
+let booksPeriodSet = false;
 
 // ---------------------------------------------------------------- 저장 (IndexedDB)
 const DBN = 'saenghwal-hoegye';
@@ -46,9 +48,9 @@ const won = v => (v === null || v === undefined || v === '') ? '' : (v < 0 ? `($
 const num = s => Math.round(Number(String(s || '').replace(/[,\s원]/g, '')) || 0);
 const accName = c => C.ACC[c] ? C.ACC[c].name : c;
 function toast(msg, ms = 3500) { const t = $('#toast'); t.innerHTML = esc(msg); t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
-function accOptions(sel, blank) {
+function accOptions(sel, blank, codes) {
   let h = blank ? '<option value="">계정 선택</option>' : '';
-  for (const c of C.CODES) { const a = C.ACC[c]; if (a.type === '집합' || a.pr) continue;
+  for (const c of (codes || C.CODES)) { const a = C.ACC[c]; if (!codes && (a.type === '집합' || a.pr)) continue;
     h += `<option value="${c}" ${Number(sel) === c ? 'selected' : ''}>${c} ${esc(a.name)} (${a.type})</option>`; }
   return h;
 }
@@ -211,6 +213,7 @@ function vEntryForm(id) {
   };
 }
 function vEntry(id) {
+  const L = book();
   const e = C.getEntry(L, id);
   if (!e) { location.hash = '#/books'; return; }
   const ch = C.childOf(L, e.id), parent = e.reversal_of ? C.getEntry(L, e.reversal_of) : null;
@@ -218,7 +221,7 @@ function vEntry(id) {
   let exp = '';
   const d = e.lines.filter(l => l.debit), c = e.lines.filter(l => l.credit);
   if (e.lines.length === 2 && d.length && c.length) exp = learn(C.explain(d[0].code, c[0].code, d[0].debit).map(esc).join('<br>'));
-  setView(`전표 ${e.id}`, `<div class="card"><div class="muted">${e.date} · ${e.kind}${locked ? ' · <span class="bad">잠긴 기간</span>' : ''}</div>
+  setView(`전표 ${e.id}`, `<div class="card"><div class="muted">${e.date} · ${e.kind}</div>
   <h3 style="margin-top:6px">${esc(e.memo || '(적요 없음)')}</h3>
   <table><tr><th>계정과목</th><th class="n">차변</th><th class="n">대변</th></tr>
   ${e.lines.map(l => `<tr><td>${l.code} ${esc(accName(l.code))}</td><td class="n">${l.debit ? won(l.debit) : ''}</td><td class="n">${l.credit ? won(l.credit) : ''}</td></tr>`).join('')}
@@ -227,26 +230,30 @@ function vEntry(id) {
   ${e.reversal_date ? `<p>역분개 날짜: ${e.reversal_date} ${ch ? `→ <a href="#/entry/${ch.id}">역분개 전표 ${ch.id}</a>` : '(그날 자동 생성 예정)'}</p>` : ''}
   ${parent ? learn(`이 전표는 <a href="#/entry/${parent.id}">전표 ${parent.id}</a>(${parent.date})의 역분개입니다. 원래 전표의 차변과 대변을 바꾼 것이며 직접 고칠 수 없습니다. 원래 전표를 고치면 함께 바뀝니다.`) : ''}
   <div id="rc"></div>
-  ${(!['역분개', '마감'].includes(e.kind) && !locked) ? `<div class="btns"><a class="l" href="#/edit/${e.id}">고치기</a><button class="l" onclick="delEntry(${e.id})">지우기</button></div>` : ''}</div>`, 'books', true);
+  ${e.partner ? `<p class="muted">거래처: ${esc(e.partner)}</p>` : ''}</div>`, 'books', true);
   if (e.receipt) rcGet(e.receipt).then(b => { if (b) { const u = URL.createObjectURL(b); $('#rc').innerHTML = `<p><a href="${u}" target="_blank">영수증 보기</a></p><img src="${u}" style="max-width:100%;border-radius:8px">`; } });
 }
 window.delEntry = id => { if (confirm('이 전표를 지울까요?')) act(() => C.deleteEntry(L, id), '지웠습니다', '#/journal'); };
 
 // ---------------------------------------------------------------- 장부 탭
 function vBooks() {
-  setView('장부', `<div class="card menu">
+  const P = L.practice;
+  if (!P) { setView('회사 장부', `<div class="card">아직 연습 회사가 없습니다. <a href="#/learn">연습</a> 탭에서 가게를 열고 "1년 운영"을 하면 장부가 쌓입니다.</div>`, 'books'); return; }
+  if (!booksPeriodSet) { period = String(P.round && P.round.mode === 'year' ? P.round.year : (P.year > P.startYear ? P.year - 1 : P.year)); booksPeriodSet = true; }
+  setView('회사 장부', `<div class="muted" style="margin-bottom:8px">${esc(P.name)}의 장부입니다. "1년 운영"에서 푼 거래가 쌓입니다 ("분개 연습"은 남지 않음). 기간은 각 화면 위에서 바꿉니다 (예: ${period} 또는 ${period}-05).</div>
+  <div class="card menu">
   <a href="#/journal">분개장 <span class="muted">모든 거래를 날짜순으로</span></a>
-  <a href="#/ledger">총계정원장 <span class="muted">계정별로 옮겨 적은 장부</span></a>
+  <a href="#/ledger">총계정원장 <span class="muted">계정별 잔액</span></a>
   <a href="#/cashbook/101">현금출납장</a>
   <a href="#/cashbook/103">예금 기입장</a>
-  <a href="#/reconcile">잔액 대사 <span class="muted">장부와 실제 잔액 맞추기</span></a>
-  <a href="#/new">전표 입력 <span class="muted">여러 줄 분개</span></a>
+  <a href="#/tb/pre">시산표 <span class="muted">수정전·수정후·마감후</span></a>
+  <a href="#/worksheet">정산표</a>
+  <a href="#/statements">재무제표 <span class="muted">재무상태표·손익계산서·자본변동표·현금흐름표</span></a>
   <a href="#/reversals">역분개 목록</a>
-  <a href="#/accounts">계정과목표</a>
-  <a href="#/opening">기초 잔액</a>
-  <a href="#/backup">백업·복원</a></div>`, 'books');
+  <a href="#/accounts">계정과목표</a></div>`, 'books');
 }
 function vJournal() {
+  const L = book();
   const [s, e] = C.periodRange(period);
   const es = L.entries.filter(x => x.date >= s && x.date <= e).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const td = es.reduce((x, y) => x + y.lines.reduce((p, l) => p + l.debit, 0), 0);
@@ -255,6 +262,7 @@ function vJournal() {
   <div class="bal" style="margin-top:8px"><span>차변 합계 = 대변 합계</span><b>${won(td)}</b></div></div>`, 'books', true);
 }
 function ledgerRows(code, per) {
+  const L = book();
   const [s, e] = C.periodRange(per); const a = C.ACC[code];
   const b = C.sums(L, {end: C.addDays(s, -1)})[code] || [0, 0];
   const opening = C.balanceOf(a, ...b); let bal = opening; const rows = [];
@@ -266,9 +274,10 @@ function ledgerRows(code, per) {
   return {a, opening, rows};
 }
 function vLedger(code) {
+  const L = book();
   code = Number(code) || 101;
   const {a, opening, rows} = ledgerRows(code, period);
-  setView('총계정원장', `<select onchange="location.hash='#/ledger/'+this.value" style="margin-bottom:8px">${accOptions(code)}</select>` + perBar() + `<div class="card list">
+  setView('총계정원장', `<select onchange="location.hash='#/ledger/'+this.value" style="margin-bottom:8px">${accOptions(code, false, Practice.PRACTICE_CODES())}</select>` + perBar() + `<div class="card list">
   <div class="bal"><span>전기이월</span><b>${won(opening)}</b></div>
   ${rows.map(r => `<a class="item" href="#/entry/${r.e.id}"><div class="top"><span>${r.e.date.slice(5)} ${esc(r.e.memo)}${r.e.kind !== '일반' ? `<span class="tag">${r.e.kind}</span>` : ''}</span><span class="amt">${r.debit ? '차 ' + won(r.debit) : '대 ' + won(r.credit)}</span></div>
   <div class="top muted"><span>상대: ${esc(r.other)}</span><span>잔액 ${won(r.bal)}</span></div></a>`).join('')}
@@ -276,6 +285,7 @@ function vLedger(code) {
   <div class="muted">잔액은 이 계정이 늘어나는 쪽(${C.debitNormal(a) ? '차변' : '대변'}) 기준입니다. ${esc(a.memo)}</div>`, 'books', true);
 }
 function vCashbook(code) {
+  const L = book();
   code = Number(code) === 103 ? 103 : 101;
   const {opening, rows} = ledgerRows(code, period);
   const tin = rows.reduce((s, r) => s + r.debit, 0), tout = rows.reduce((s, r) => s + r.credit, 0);
@@ -325,13 +335,14 @@ function vOpening() {
   };
 }
 function vReversals() {
+  const L = book();
   const rows = L.entries.filter(e => e.reversal_date).sort((a, b) => b.reversal_date.localeCompare(a.reversal_date));
   setView('역분개 목록', learn('역분개 날짜를 넣은 전표는 그날 차변과 대변을 바꾼 전표가 자동으로 생깁니다. 역분개 전표는 원래 전표와 연결되어 직접 고칠 수 없고, 원래 전표를 고치면 함께 바뀝니다. 덕분에 다음 기간에 실제로 돈을 낼 때 평소대로 기록하면 됩니다.') +
   `<div class="card list">${rows.map(e => { const ch = C.childOf(L, e.id); return `<a class="item" href="#/entry/${e.id}"><div class="top"><span>${esc(e.memo)}</span><span class="muted">${e.reversal_date}</span></div><div class="muted">원래 ${e.date} · ${ch ? `역분개 생성됨 (전표 ${ch.id})` : '예정'}</div></a>`; }).join('') || '<div class="muted">역분개 날짜를 넣은 전표가 없습니다.</div>'}</div>`, 'books', true);
 }
 function vAccounts() {
-  setView('계정과목표', `<div class="muted" style="margin-bottom:8px">번호는 전산회계 시험의 계정 체계를 참고한 이 프로그램의 번호입니다. "(가정용 계정)"은 생활 기록용으로 추가한 계정입니다.</div><div class="card list">
-  ${C.CODES.filter(k => !C.ACC[k].pr).map(k => { const a = C.ACC[k]; return `<a class="item" href="#/ledger/${k}"><div class="top"><span>${k} ${esc(a.name)}</span><span class="muted">${a.type}${a.contra ? ' 차감' : ''} · 늘면 ${C.debitNormal(a) ? '차변' : '대변'}</span></div><div class="muted">${esc(a.memo)}</div></a>`; }).join('')}</div>`, 'books', true);
+  setView('계정과목표', `<div class="muted" style="margin-bottom:8px">연습 회사에서 쓰는 계정과목입니다. 번호는 전산회계 시험의 계정 체계를 참고한 이 프로그램의 번호입니다.</div><div class="card list">
+  ${Practice.PRACTICE_CODES().map(k => { const a = C.ACC[k]; return `<a class="item" href="#/ledger/${k}"><div class="top"><span>${k} ${esc(a.name)}</span><span class="muted">${a.type}${a.contra ? ' 차감' : ''} · 늘면 ${C.debitNormal(a) ? '차변' : '대변'}</span></div><div class="muted">${esc(a.memo)}</div></a>`; }).join('')}</div>`, 'books', true);
 }
 
 // ---------------------------------------------------------------- 백업
@@ -339,13 +350,13 @@ async function vBackup() {
   let pst = '확인 불가';
   try { if (navigator.storage && navigator.storage.persisted) pst = (await navigator.storage.persisted()) ? '영구 저장 (브라우저가 함부로 지우지 않음)' : '일반 저장 (홈 화면에 설치하면 더 안전합니다)'; } catch (e) {}
   const last = L.last_backup ? `${L.last_backup} (${Math.round((new Date(C.today()) - new Date(L.last_backup)) / 864e5)}일 전)` : '아직 없음';
-  setView('백업·복원', `<div class="card"><h3>백업</h3>
-  <div class="bal"><span>마지막 백업</span><b>${last}</b></div><div class="bal"><span>전표 수</span><b>${L.entries.length}건</b></div>
+  setView('백업', `<div class="card"><h3>백업</h3>
+  <div class="bal"><span>마지막 백업</span><b>${last}</b></div><div class="bal"><span>연습 판 수</span><b>${L.practice ? L.practice.history.length : 0}판</b></div>
   <div class="bal"><span>저장 상태</span><span class="muted" style="text-align:right">${pst}</span></div>
-  ${learn('장부는 이 휴대폰 안에만 저장됩니다. 휴대폰을 잃어버리거나 앱 자료를 지우면 함께 사라지니, 매달 결산을 마칠 때 백업 파일을 만들어 클라우드 드라이브나 PC에 보관하세요. 영수증 사진도 함께 담깁니다.')}
+  ${learn('연습 회사의 장부와 판 결과·약한 유형 기록은 이 휴대폰 안에만 저장됩니다. 휴대폰을 잃어버리거나 앱 자료를 지우면 함께 사라지니, 가끔 백업 파일을 만들어 클라우드 드라이브나 PC에 보관하세요.')}
   <button class="big" id="bk">백업 파일 만들기</button></div>
   <div class="card"><h3>복원</h3><div class="muted">백업 파일을 불러오면 지금 휴대폰의 장부가 백업 내용으로 <b>모두 바뀝니다</b>. 다른 휴대폰으로 옮기거나 PC에서 볼 때도 씁니다.</div>
-  <input type="file" id="rf" accept=".json,application/json" style="margin-top:10px"></div>`, 'books', true);
+  <input type="file" id="rf" accept=".json,application/json" style="margin-top:10px"></div>`, 'backup');
   $('#bk').onclick = doBackup;
   $('#rf').onchange = ev => doRestore(ev.target.files[0]);
 }
@@ -375,11 +386,11 @@ async function doRestore(file) {
     for (const e of g.entries) {   // 내용 점검: 모든 전표가 대차 일치하고 계정이 있어야 함
       if (!e.lines || e.lines.reduce((s, l) => s + l.debit - l.credit, 0) !== 0 || e.lines.some(l => !C.ACC[l.code])) throw new Error(`전표 ${e.id}가 손상되어 있습니다`);
     }
-    if (!confirm(`백업(${(d.exported_at || '').slice(0, 10)}, 전표 ${g.entries.length}건)으로 지금 장부를 모두 바꿀까요?`)) return;
+    if (!confirm(`백업(${(d.exported_at || '').slice(0, 10)}, 연습 ${g.practice ? g.practice.history.length : 0}판)으로 지금 기록을 모두 바꿀까요?`)) return;
     await rcClear();
     for (const [k, u] of Object.entries(d.receipts || {})) await rcSet(k, await (await fetch(u)).blob());
     L = g; L.favorites = L.favorites || []; L.nextFav = L.nextFav || 1;
-    await save(); toast('복원했습니다'); location.hash = '#/';
+    await save(); toast('복원했습니다'); booksPeriodSet = false; location.hash = '#/learn';
   } catch (e) { toast('복원하지 못했습니다: ' + e.message, 6000); }
 }
 
@@ -433,7 +444,7 @@ function vAdjust(t) {
   <label style="display:block;margin-top:12px"><input type="checkbox" name="ur" id="ur" ${revDef ? 'checked' : 'disabled'}> 역분개</label>
   <input type="date" name="rd" value="${C.nextDay(end)}">
   <div class="muted">${revDef ? '돈이 다음 기간에 오가는 수정분개라 기본으로 켜져 있습니다.' : '이 수정분개는 역분개 대상이 아닙니다.'}</div>
-  <button class="big" style="margin-top:12px">저장</button></form>`, 'close', true);
+  <button class="big" style="margin-top:12px">저장</button></form>`, 'books', true);
   window.rv = on => { $('#ur').checked = on; };
   const f = $('#f');
   f.onsubmit = ev => { ev.preventDefault();
@@ -445,6 +456,7 @@ function vAdjust(t) {
   };
 }
 function vTB(stage) {
+  const L = book();
   if (!['pre', 'post', 'closed'].includes(stage)) stage = 'post';
   const tb = C.trialBalance(L, period, stage);
   setView({pre: '수정전', post: '수정후', closed: '마감후'}[stage] + ' 시산표', perBar() + `<div class="btns" style="margin:0 0 10px">
@@ -453,9 +465,10 @@ function vTB(stage) {
   <div class="wide"><table><tr><th class="n">차변 잔액</th><th class="n">차변 합계</th><th>계정과목</th><th class="n">대변 합계</th><th class="n">대변 잔액</th></tr>
   ${tb.rows.map(r => `<tr><td class="n">${r.dbal ? won(r.dbal) : ''}</td><td class="n">${r.dsum ? won(r.dsum) : ''}</td><td>${esc(r.name)}</td><td class="n">${r.csum ? won(r.csum) : ''}</td><td class="n">${r.cbal ? won(r.cbal) : ''}</td></tr>`).join('')}
   <tr class="tot"><td class="n">${won(tb.dbal)}</td><td class="n">${won(tb.dsum)}</td><td>합계</td><td class="n">${won(tb.csum)}</td><td class="n">${won(tb.cbal)}</td></tr></table></div></div>
-  ${learn('시산표는 원장에 옮겨 적은 금액이 맞는지 검사하는 표입니다. 차변 합계 = 대변 합계, 차변 잔액 합계 = 대변 잔액 합계여야 합니다. 수익·비용은 그해 1월 1일(또는 장부 시작일)부터의 누계입니다. 표는 옆으로 밀어서 보세요.')}`, 'close', true);
+  ${learn('시산표는 원장에 옮겨 적은 금액이 맞는지 검사하는 표입니다. 차변 합계 = 대변 합계, 차변 잔액 합계 = 대변 잔액 합계여야 합니다. 수익·비용은 그해 1월 1일(또는 장부 시작일)부터의 누계입니다. 표는 옆으로 밀어서 보세요.')}`, 'books', true);
 }
 function vWorksheet() {
+  const L = book();
   const w = C.worksheet(L, period), T = w.totals, ni = w.ni, pos = Math.max(ni, 0), neg = Math.max(-ni, 0);
   setView('정산표', perBar() + `<div class="card"><span class="${w.ok ? 'ok' : 'bad'}">${w.ok ? '모든 열 대차 일치' : '불일치'}</span> <span class="muted">옆으로 밀어서 보세요</span>
   <div class="wide"><table><tr><th rowspan="2">계정과목</th><th colspan="2">수정전 시산표</th><th colspan="2">결산수정</th><th colspan="2">수정후 시산표</th><th colspan="2">손익계산서</th><th colspan="2">재무상태표</th></tr>
@@ -463,9 +476,10 @@ function vWorksheet() {
   ${w.rows.map(r => `<tr><td>${esc(r.name)}</td>${r.v.map(v => `<td class="n">${v ? won(v) : ''}</td>`).join('')}</tr>`).join('')}
   <tr><td>당기순이익${ni < 0 ? '(손실)' : ''}</td>${'<td></td>'.repeat(6)}<td class="n">${pos ? won(pos) : ''}</td><td class="n">${neg ? won(neg) : ''}</td><td class="n">${neg ? won(neg) : ''}</td><td class="n">${pos ? won(pos) : ''}</td></tr>
   <tr class="tot"><td>합계</td>${T.slice(0, 6).map(v => `<td class="n">${won(v)}</td>`).join('')}<td class="n">${won(T[6] + pos)}</td><td class="n">${won(T[7] + neg)}</td><td class="n">${won(T[8] + neg)}</td><td class="n">${won(T[9] + pos)}</td></tr></table></div></div>
-  ${learn('정산표는 수정전 시산표에 결산수정분개를 더해 수정후 시산표를 만들고, 이를 손익계산서와 재무상태표로 나누는 작업표입니다. 손익계산서 열과 재무상태표 열의 차이가 똑같이 당기순이익으로 나오면 맞게 된 것입니다.')}`, 'close', true);
+  ${learn('정산표는 수정전 시산표에 결산수정분개를 더해 수정후 시산표를 만들고, 이를 손익계산서와 재무상태표로 나누는 작업표입니다. 손익계산서 열과 재무상태표 열의 차이가 똑같이 당기순이익으로 나오면 맞게 된 것입니다.')}`, 'books', true);
 }
 function vStatements() {
+  const L = book();
   const bs = C.balanceSheet(L, period), is = C.incomeStatement(L, period), eq = C.equityStatement(L, period), cf = C.cashFlow(L, period);
   const line = (n, v, b) => `<tr${b ? ' class="tot"' : ''}><td>${n}</td><td class="n">${won(v)}</td></tr>`;
   const isRow = (r, b) => `<tr${b ? ' class="tot"' : ''}><td>${r[0]}</td><td class="n">${won(r[1])}</td>${is.monthly ? `<td class="n">${won(r[2])}</td>` : ''}</tr>`;
@@ -487,7 +501,7 @@ function vStatements() {
   <div class="card"><h3>현금흐름표 (간접법) <span class="muted">${cf.start} ~ ${cf.end}</span></h3><span class="${cf.ok ? 'ok' : 'bad'}">${cf.ok ? '기말 현금과 일치' : '불일치'}</span> <span class="muted">현금 = 현금 + 보통예금</span>
   <table>${[['영업', '영업활동'], ['투자', '투자활동'], ['재무', '재무활동']].map(([k, n]) => `<tr><th colspan="2">${n} 현금흐름</th></tr>${cf.sec[k].map(r => line(esc(r.name), r.v)).join('')}${line(n + ' 합계', cf.tot[k], 1)}`).join('')}
   ${line('현금 순증감', cf.net, 1)}${line('기초 현금', cf.beg)}${line('기말 현금', cf.beg + cf.net, 1)}</table>
-  ${learn('간접법은 당기순이익에서 출발해, 돈이 나가지 않은 비용(감가상각비)을 더하고 자산·부채 변동을 반영해 실제 현금 증감을 찾아갑니다. 자산이 늘면 현금이 줄고(-), 부채가 늘면 현금이 남습니다(+).')}</div>`, 'close', true);
+  ${learn('간접법은 당기순이익에서 출발해, 돈이 나가지 않은 비용(감가상각비)을 더하고 자산·부채 변동을 반영해 실제 현금 증감을 찾아갑니다. 자산이 늘면 현금이 줄고(-), 부채가 늘면 현금이 남습니다(+).')}</div>`, 'books', true);
 }
 function vYearClose() {
   const year = period.slice(0, 4), end = `${year}-12-31`;
@@ -508,7 +522,7 @@ function vYearClose() {
     learn(`다음 해 개시: 위 잔액이 ${Number(year) + 1}년 1월 1일의 전기이월 금액입니다. 원장에서 ${Number(year) + 1}년을 보면 "전기이월"로 이어집니다. 역분개 날짜가 1월 1일인 전표는 그날 자동으로 역분개됩니다.`) +
     `<button class="l" onclick="cancelYearClose('${year}')">연 결산 취소</button>`;
   }
-  setView('연 결산', h, 'close', true);
+  setView('연 결산', h, 'books', true);
 }
 window.doYearClose = y => { if (confirm(`${y}년 마감분개를 만들까요?`)) act(() => C.yearClose(L, y), r => `마감분개 ${r.entries.length}건을 만들었습니다. ${r.ni >= 0 ? '당기순이익 ' + r.ni.toLocaleString() + '원이' : '당기순손실 ' + (-r.ni).toLocaleString() + '원이'} 이월이익잉여금으로 옮겨졌습니다. 백업 파일을 만들어 두세요.`); };
 window.cancelYearClose = y => { if (confirm('마감분개를 지우고 연 결산 전으로 되돌릴까요?')) act(() => C.yearCloseCancel(L, y), '연 결산을 취소했습니다'); };
@@ -549,30 +563,56 @@ function yearJournal(P, Y) {
 }
 const details = (sum, body) => `<details class="card" style="padding:10px 14px"><summary style="font-weight:600">${sum}</summary><div style="margin-top:8px">${body}</div></details>`;
 
+function companyCard(P, open) {
+  const f = PR.profile(P);
+  const bs = f.bs, side = (rows) => rows.map(r => `<div class="bal"><span>${esc(r.name)}</span><b>${won(r.v)}</b></div>`).join('');
+  return `<details class="card" style="padding:10px 14px" ${open ? 'open' : ''}><summary style="font-weight:600">회사 정보 · ${esc(f.name)} (${esc(f.label)})</summary>
+  <div style="margin-top:8px;line-height:1.7"><b>상호</b> ${esc(f.name)}<br><b>업종</b> ${esc(f.label)}<br><b>회계기간</b> ${f.year}년 1월 1일 ~ 12월 31일<br>
+  <b>주요 상품</b> ${f.goods.map(esc).join(', ')}<br><b>매입처</b> ${f.sup.map(esc).join(', ')}<br><b>매출처</b> ${f.cus.map(esc).join(', ')}</div>
+  <div class="muted" style="margin-top:8px">${esc(f.bsTitle)}</div>
+  <div style="margin-top:4px"><b>자산</b>${side(bs.자산)}<b>부채</b>${side(bs.부채)}<b>자본</b>${side(bs.자본)}</div>
+  <div class="muted">괄호 금액은 차감 항목입니다. 이월이익잉여금은 지난해까지 쌓인 순이익입니다.</div></div></details>`;
+}
+let pickInd = null;
 function vLearn() {
   const P = L.practice;
-  if (!P) {
-    setView('학습', `<div class="card"><h3>가상 가게 연습</h3>
-    <p style="line-height:1.6">상품을 사고파는 가상 가게의 1년을 운영합니다. 한 판에서 <b>거래 식별 → 분개 → 시산표 → 결산수정 → 재무제표 → 마감 → 이월 → 역분개</b>까지 모두 해 봅니다. 판이 끝나면 같은 가게의 다음 해로 이어집니다.</p>
-    <p class="muted">전산회계 2급 범위입니다. 실제 생활 장부와는 완전히 따로 기록됩니다.</p>
-    <button class="big" onclick="openStore()">가게 열기</button></div>`, 'learn');
+  if (!P || !P.industry) {
+    setView('연습', `<div class="card"><h3>가상 회사로 회계 연습</h3>
+    <p style="line-height:1.6">업종을 고르면 그 업종의 가상 회사가 생깁니다. 회사의 거래를 보고 직접 분개하고, "1년 운영"에서는 결산·마감·이월·역분개까지 합니다. 전산회계 2급 범위입니다.</p>
+    ${P && !P.industry ? '<div class="warn">예전 버전의 연습 기록이 있습니다. 업종을 고르면 새 회사로 시작합니다.</div>' : ''}
+    <div class="muted" style="margin-bottom:8px">업종 고르기</div>
+    ${Object.entries(PR.INDUSTRIES).map(([k, v]) => `<button class="fav" style="margin-bottom:8px;text-align:left;padding:12px" onclick="openStore('${k}')"><b>${v.label}</b><br><span class="muted" style="font-weight:400">상품: ${v.goods.slice(0, 4).join(', ')} · 매출처: ${v.retail ? '개인 손님' : v.cus.slice(0, 2).join(', ') + ' 등'}</span></button>`).join('')}
+    </div>`, 'learn');
     return;
   }
-  const hist = [...P.history].reverse().slice(0, 5), weak = PR.weakTypes(P, 5).filter(w => w.rate < 1);
-  const sizes = [10, 20, 30, 50];
-  setView('학습', `<div class="card"><h3>${esc(P.name)} <span class="muted">${P.year}년 · 지금까지 ${P.history.length}판</span></h3>
-  ${P.round ? `<p>진행 중인 판이 있습니다 (${P.round.year}년, ${P.round.size}문항, ${P.round.pos + 1}/${P.round.steps.length}단계).</p><a class="big" href="#/play">이어서 하기</a>` :
-    `<div class="muted" style="margin-bottom:8px">${P.year}년 판의 거래 수를 고르세요</div>
-     <div class="grid2">${sizes.map(n => `<button class="fav" onclick="startRound(${n})">${n}개</button>`).join('')}</div>
-     <div class="row" style="margin-top:8px"><input id="csize" inputmode="numeric" placeholder="직접 입력 (5~200)"><button class="l" style="flex:0 0 auto" onclick="startRound($('#csize').value)">시작</button></div>`}
+  const pf = P.pref || {mode: 'drill', level: 1, size: 10};
+  const hist = [...P.history].reverse().slice(0, 5), weak = PR.weakTypes(P, 5).filter(w => w.rate < 1), sug = PR.suggestLevel(P);
+  const seg = (name, val, opts) => `<div class="row" style="gap:6px">${opts.map(([v, t]) => `<button class="fav" style="padding:12px 4px;${String(val) === String(v) ? 'background:#1f3a5f;color:#fff' : ''}" onclick="setPref('${name}','${v}')">${t}</button>`).join('')}</div>`;
+  setView('연습', `<div class="card"><h3>${esc(P.name)} <span class="muted">${esc(PR.INDUSTRIES[P.industry].label)} · ${P.year}년 · 지금까지 ${P.history.length}판</span></h3>
+  ${P.round ? `<p>진행 중인 판이 있습니다 (${P.round.mode === 'year' ? '1년 운영' : '분개 연습'} · 난이도 ${PR.LEVELS[P.round.level]} · ${P.round.size}문제, ${P.round.pos + 1}/${P.round.steps.length}단계).</p><a class="big" href="#/play">이어서 하기</a>` : `
+  ${sug ? `<div class="learn">난이도 ${PR.LEVELS[sug - 1]}에서 두 판 연속 80% 이상 맞혔습니다. <b>${PR.LEVELS[sug]}</b>으로 올려 볼까요? <button class="l" onclick="setPref('level','${sug}')">${PR.LEVELS[sug]}으로 올리기</button></div>` : ''}
+  <label class="f">방식</label>${seg('mode', pf.mode, [['drill', '분개 연습'], ['year', '1년 운영']])}
+  <div class="muted" style="margin-top:4px">${pf.mode === 'drill' ? '거래 문제만 빠르게 풉니다. 회사 장부에는 남지 않습니다.' : `${P.year}년 1년치 거래 → 장부 조회 → 시산표 → 결산 → 재무제표 → 마감 → 이월 → 역분개까지 합니다. 끝나면 ${P.year + 1}년으로 넘어갑니다.`}</div>
+  <label class="f">난이도 (전산회계 2급)</label>${seg('level', pf.level, [[1, '하'], [2, '중'], [3, '상']])}
+  <div class="muted" style="margin-top:4px">${['', '한 줄짜리 기본 분개: 현금·외상 매입과 매출, 비용 지급, 외상 회수·지급', '복합 분개, 어음, 급여와 예수금, 미지급금 구분, 가지급금', '운반비, 매출 환입·에누리, 비품 처분손익, 대손 발생, 어음 할인, 계약금(선급금)'][pf.level]}</div>
+  <label class="f">문제 수</label>${seg('size', [10, 20, 30, 40, 50].includes(pf.size) ? pf.size : 'x', [[10, '10'], [20, '20'], [30, '30'], [40, '40'], [50, '50']])}
+  <div class="row" style="margin-top:6px"><input id="csize" inputmode="numeric" placeholder="직접 입력 (5~200)" value="${[10, 20, 30, 40, 50].includes(pf.size) ? '' : pf.size}"></div>
+  <button class="big" style="margin-top:12px" onclick="startRound()">판 시작</button>`}
   </div>
-  ${hist.length ? `<div class="card list"><h3>최근 판</h3>${hist.map(h => `<div class="item"><div class="top"><span>${h.no}판 · ${h.year}년 · ${h.size}개</span><span class="amt">${h.score}/${h.total} (${Math.round(h.score / h.total * 100)}%)</span></div><div class="muted">${Math.floor(h.secs / 60)}분 ${h.secs % 60}초${h.wrong.length ? ' · 틀린 유형 ' + h.wrong.length + '개' : ''}</div></div>`).join('')}</div>` : ''}
+  ${companyCard(P, false)}
+  ${hist.length ? `<div class="card list"><h3>최근 판</h3>${hist.map(h => `<div class="item"><div class="top"><span>${h.no}판 · ${h.mode === 'year' ? h.year + '년 운영' : '분개 연습'} · ${PR.LEVELS[h.level || 1]} · ${h.size}문제</span><span class="amt">${h.score}/${h.total} (${Math.round(h.score / h.total * 100)}%)</span></div><div class="muted">${Math.floor(h.secs / 60)}분 ${h.secs % 60}초${h.wrong.length ? ' · 틀린 유형 ' + h.wrong.length + '개' : ''}</div></div>`).join('')}</div>` : ''}
   ${weak.length ? `<div class="card list"><h3>약한 유형</h3>${weak.map(w => `<div class="item"><div class="top"><span>${esc(w.type)}</span><span class="amt">${w.ok}/${w.n}</span></div></div>`).join('')}<div class="muted" style="margin-top:6px">틀린 거래 유형은 다음 판, 2판 뒤, 4판 뒤에 다시 나옵니다.</div></div>` : ''}
-  <div class="btns"><button class="l" onclick="resetStore()">새 가게로 시작</button></div>`, 'learn');
+  <div class="btns"><button class="l" onclick="resetStore()">새 회사로 시작 (업종 다시 고르기)</button></div>`, 'learn');
 }
-window.openStore = () => act(() => { L.practice = PR.newStore(Number(C.today().slice(0, 4))); }, '가게를 열었습니다. 거래 수를 골라 첫 판을 시작하세요.');
-window.resetStore = () => { if (confirm('지금 가게의 기록을 모두 지우고 새 가게로 시작할까요? (연습 기록만 지워지고 생활 장부는 그대로입니다)')) act(() => { L.practice = PR.newStore(Number(C.today().slice(0, 4))); lastRes = null; }, '새 가게를 열었습니다'); };
-window.startRound = n => { const v = Number(n); if (!(v >= 5 && v <= 200)) { toast('거래 수는 5~200 사이로 넣으세요'); return; } act(() => { PR.newRound(L.practice, v); lastRes = null; }, null, '#/play'); };
+window.openStore = k => act(() => { L.practice = PR.newStore(k, Number(C.today().slice(0, 4))); lastRes = null; booksPeriodSet = false; }, '회사를 열었습니다. 아래 회사 정보를 먼저 살펴보세요.');
+window.resetStore = () => { if (confirm('지금 회사의 장부와 연습 기록을 모두 지우고 업종부터 다시 고를까요?')) act(() => { L.practice = null; lastRes = null; booksPeriodSet = false; }, null); };
+window.setPref = (k, v) => { const P = L.practice; P.pref = P.pref || {mode: 'drill', level: 1, size: 10}; P.pref[k] = k === 'mode' ? v : Number(v); save(); vLearn(); };
+window.startRound = () => {
+  const P = L.practice, pf = P.pref || {}, c = $('#csize') && $('#csize').value.trim();
+  const size = c ? Number(c.replace(/,/g, '')) : pf.size;
+  if (!(size >= 5 && size <= 200)) { toast('문제 수는 5~200 사이로 넣으세요'); return; }
+  act(() => { PR.newRound(P, {mode: pf.mode, level: pf.level, size}); lastRes = null; booksPeriodSet = false; }, null, '#/play');
+};
 
 function feedbackHtml(r) {
   if (!r) return `<div class="learn">채점이 끝난 단계입니다.</div>`;
@@ -586,19 +626,19 @@ function vPlay() {
   if (!P || !P.round) { location.hash = '#/learn'; return; }
   const R = P.round, q = PR.current(P), st = q.step;
   const bar = `<div style="height:6px;background:#e1e5eb;border-radius:3px;margin-bottom:10px"><div style="height:6px;width:${Math.round(q.pos / (q.count - 1) * 100)}%;background:#1f3a5f;border-radius:3px"></div></div>
-  <div class="muted" style="margin-bottom:8px">${esc(P.name)} · ${R.year}년 · ${R.no}판 · 점수 ${R.score}/${R.total}</div>`;
+  <div class="muted" style="margin-bottom:8px">${esc(P.name)} · ${R.mode === 'year' ? R.year + '년 운영' : '분개 연습'} · 난이도 ${PR.LEVELS[R.level]} · 점수 ${R.score}/${R.total}</div>`;
   const fed = R.phase === 'fed';
   const nextBtn = `<button class="big" style="margin-top:10px" onclick="pNext()">다음</button>`;
   let h = '';
   if (st.k === 'done') {
     const secs = Math.round((Date.now() - R.startedAt) / 1000);
-    h = `<div class="card"><h3>${R.year}년 판 끝</h3><div class="bal"><span>점수</span><b>${R.score} / ${R.total} (${Math.round(R.score / R.total * 100)}%)</b></div>
+    h = `<div class="card"><h3>${R.mode === 'year' ? R.year + '년 운영 끝' : '분개 연습 끝'}</h3><div class="bal"><span>점수</span><b>${R.score} / ${R.total} (${Math.round(R.score / R.total * 100)}%)</b></div>
     <div class="bal"><span>걸린 시간</span><b>${Math.floor(secs / 60)}분 ${secs % 60}초</b></div>
     ${R.wrongTypes.length ? `<p><b>틀린 유형</b><br>${R.wrongTypes.map(esc).join('<br>')}</p><p class="muted">틀린 거래 유형은 다음 판들에 다시 나옵니다.</p>` : '<p class="ok">모두 맞혔습니다.</p>'}
-    ${learn(`${R.year}년 장부를 마감하고 잔액을 ${R.year + 1}년으로 넘겼습니다. 1월 1일 역분개와 1월 이자 지급까지 반영되어 있습니다. 다음 판은 ${R.year + 1}년입니다.`)}
+    ${R.mode === 'year' ? learn(`${R.year}년 장부를 마감하고 잔액을 ${R.year + 1}년으로 넘겼습니다. 1월 1일 역분개와 1월 이자 지급까지 반영되어 있습니다. 회사 장부 탭에서 1년치 장부와 재무제표를 볼 수 있습니다. 다음 1년 운영은 ${R.year + 1}년입니다.`) : learn('분개 연습은 회사 장부에 남지 않습니다. 점수와 틀린 유형만 기록됩니다.')}
     <button class="big" onclick="pFinish()">결과 저장하고 다음 판 고르기</button></div>`;
   } else if (st.k === 'tx') {
-    h = `<div class="card"><h3>${q.title}</h3><p style="font-size:17px;line-height:1.6">${esc(q.text)}</p>`;
+    h = companyCard(P, false) + `<div class="card"><h3>${q.title}</h3><p style="font-size:17px;line-height:1.6">${esc(q.text)}</p>`;
     if (R.phase === 'ask') h += `<div class="muted">회계상 거래인가요?</div><div class="grid2" style="margin-top:8px"><button class="fav" onclick="pId(true)">예</button><button class="fav" onclick="pId(false)">아니요</button></div>`;
     else if (R.phase === 'journal') h += (lastRes ? feedbackHtml(lastRes) : '') + `<div class="muted" style="margin:8px 0">분개를 입력하세요</div>${jEditor(3)}<button class="big" style="margin-top:10px" onclick="pAns()">채점</button>`;
     else h += feedbackHtml(lastRes) + nextBtn;
@@ -621,6 +661,7 @@ function vPlay() {
     } else h += feedbackHtml(lastRes) + nextBtn;
     h += '</div>';
     if (!fed) {
+      if (st.k === 'query') h += `<a class="l" href="#/books" style="display:block;text-align:center;margin-bottom:12px">회사 장부 열기 (다 보고 아래 연습 탭으로 돌아오면 이어서 풉니다)</a>`;
       if (st.k === 'tb') h += details(`참고: ${R.year}년 분개장`, yearJournal(P, R.year));
       if (st.k === 'fs' || st.k === 'close') h += details('참고: 수정후 시산표', tbMini(P, String(R.year), 'post'));
       if (st.k === 'carry') h += details('참고: 수정후 시산표 (마감 전)', (() => { const tb = C.trialBalance(P.ledger, String(R.year), 'post'); return `<div class="wide"><table>${tb.rows.filter(r => r.dbal || r.cbal).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.dbal ? won(r.dbal) : ''}</td><td class="n">${r.cbal ? won(r.cbal) : ''}</td></tr>`).join('')}</table></div>`; })());
@@ -652,10 +693,9 @@ function route() {
   const p = h.split('/').filter(Boolean);
   try { const n = C.createDueReversals(L); if (n) { save(); toast(`역분개 날짜가 된 전표 ${n}건의 역분개 전표를 자동으로 만들었습니다.`); } } catch (e) {}
   const r = p[0] || '';
-  ({'': vHome, life: vLife, confirm: vConfirm, fav: () => vFav(p[1]), new: () => vEntryForm(null), entry: () => vEntry(p[1]), edit: () => vEntryForm(p[1]),
-    books: vBooks, journal: vJournal, ledger: () => vLedger(p[1]), cashbook: () => vCashbook(p[1]), reconcile: vReconcile, opening: vOpening,
-    reversals: vReversals, accounts: vAccounts, backup: vBackup, closing: vClosing, adjust: () => vAdjust(p[1]), tb: () => vTB(p[1]),
-    worksheet: vWorksheet, statements: vStatements, yearclose: vYearClose, learn: vLearn, play: vPlay}[r] || vHome)();
+  ({'': vLearn, learn: vLearn, play: vPlay, books: vBooks, journal: vJournal, ledger: () => vLedger(p[1]), cashbook: () => vCashbook(p[1]),
+    entry: () => vEntry(p[1]), tb: () => vTB(p[1]), worksheet: vWorksheet, statements: vStatements, reversals: vReversals, accounts: vAccounts,
+    backup: vBackup}[r] || vLearn)();   // 생활 장부 화면(vHome, vLife, vClosing 등)은 숨김: 코드는 남겨 두어 나중에 다시 켤 수 있음
 }
 (async () => {
   try { L = (await kvGet('ledger')) || C.newLedger(); }
